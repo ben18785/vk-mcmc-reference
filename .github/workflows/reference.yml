@@ -1,0 +1,66 @@
+name: reference
+# One run (dataset, sampler, run number). Works for up to `budget` seconds, commits its checkpoint to the `results`
+# branch, and dispatches itself again until the run is complete; then summarises the dataset if every run is done.
+on:
+  workflow_dispatch:
+    inputs:
+      dataset: {description: "e.g. vk_N50_2026", required: true}
+      sampler: {description: "nuts or walnuts", required: true, default: nuts}
+      run: {description: "run number", required: true, default: "1"}
+      chains: {required: true, default: "8"}
+      warmup: {required: true, default: "2000"}
+      draws: {required: true, default: "5000"}
+      block: {required: true, default: "100"}
+      target_accept: {required: true, default: "0.99"}
+      budget: {description: "seconds of sampling per job", required: true, default: "18000"}
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: ${{ inputs.dataset }}-${{ inputs.sampler }}-${{ inputs.run }}
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: results, path: results}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -r requirements.txt
+      - if: inputs.sampler == 'walnuts'
+        run: pip install -q -r requirements-walnuts.txt
+      - name: sample
+        run: |
+          python run_chains.py data/${{ inputs.dataset }}.json results/${{ inputs.dataset }}/${{ inputs.sampler }}_run${{ inputs.run }} \
+            ${{ inputs.sampler }} ${{ inputs.run }} --chains ${{ inputs.chains }} --warmup ${{ inputs.warmup }} \
+            --draws ${{ inputs.draws }} --block ${{ inputs.block }} --target-accept ${{ inputs.target_accept }} \
+            --budget ${{ inputs.budget }}
+      - name: summarise if all runs of this dataset and sampler are done
+        if: always()
+        run: |
+          cd results
+          if python -c "import json,glob,sys; P=[json.load(open(f)) for f in glob.glob('${{ inputs.dataset }}/${{ inputs.sampler }}_run*/progress.json')]; sys.exit(0 if len(P)>=2 and all(p['done'] for p in P) else 1)"; then
+            python ../summarize.py . ${{ inputs.dataset }} ${{ inputs.sampler }} || true
+          fi
+      - name: commit checkpoint
+        if: always()
+        run: |
+          cd results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "${{ inputs.dataset }} ${{ inputs.sampler }} run ${{ inputs.run }}: checkpoint" || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase origin results && git push -q origin HEAD:results && break; sleep $((RANDOM % 20 + 5)); done
+      - name: continue if not done
+        if: always()
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          P=results/${{ inputs.dataset }}/${{ inputs.sampler }}_run${{ inputs.run }}/progress.json
+          if [ -f "$P" ] && python -c "import json,sys; sys.exit(0 if json.load(open('$P'))['done'] else 1)"; then echo done; exit 0; fi
+          if [ ! -f "$P" ]; then echo "no checkpoint (warm-up did not finish?): not re-dispatching"; exit 1; fi
+          gh workflow run reference.yml --ref ${{ github.ref_name }} -f dataset=${{ inputs.dataset }} -f sampler=${{ inputs.sampler }} \
+            -f run=${{ inputs.run }} -f chains=${{ inputs.chains }} -f warmup=${{ inputs.warmup }} -f draws=${{ inputs.draws }} \
+            -f block=${{ inputs.block }} -f target_accept=${{ inputs.target_accept }} -f budget=${{ inputs.budget }}

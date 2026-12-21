@@ -1,0 +1,2 @@
+# Linux only (walnutpie publishes manylinux wheels only)
+walnutpie==0.0.3
