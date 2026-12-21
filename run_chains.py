@@ -31,7 +31,8 @@ p.add_argument("--draws", type=int, default=5000)
 p.add_argument("--block", type=int, default=250)
 p.add_argument("--target-accept", type=float, default=0.95)
 p.add_argument("--max-tree-depth", type=int, default=12)
-p.add_argument("--rewarmup", type=int, default=100, help="WALNUTS only: warm-up iterations when resuming")
+p.add_argument("--rewarmup", type=int, default=0,
+               help="WALNUTS only: warm-up iterations when resuming (0: continue with the saved step size and metric)")
 p.add_argument("--budget", type=float, default=19800.0, help="seconds of work in this call")
 a = p.parse_args()
 
@@ -43,7 +44,7 @@ vg = jax.jit(jax.value_and_grad(model.logdensity_fn(D)))
 pj, sj = os.path.join(a.out, "progress.json"), os.path.join(a.out, "state.pkl")
 prog = json.load(open(pj)) if os.path.exists(pj) else dict(
     data=os.path.basename(a.data), sampler=a.sampler, run=a.run, chains=a.chains, warmup=a.warmup, draws=a.draws,
-    block=a.block, target_accept=a.target_accept, max_tree_depth=a.max_tree_depth, draws_done=0, blocks=0,
+    block=a.block, target_accept=a.target_accept, max_tree_depth=a.max_tree_depth, draws_done=0, warmup_done=0, blocks=0,
     seconds=0.0, calls=0, warmup_seconds=None, done=False)
 for k in ("chains", "warmup", "draws", "block", "sampler"):
     assert prog[k] == getattr(a, k), f"{k} differs from the run's checkpoint"
@@ -76,31 +77,43 @@ seed = 1000 * a.run + D["seed"] % 1000
 log(f"{a.sampler} run {a.run} on {prog['data']} (dim {D['dim']}): {prog['draws_done']} of {a.draws} draws done")
 
 if a.sampler == "nuts":
-    from numpyro.infer import MCMC, NUTS
+    # NumPyro's NUTS kernel driven directly (as MCMC(chain_method="vectorized") does internally), so the state, which
+    # carries the iteration count and the adaptation state, can be checkpointed during warm-up as well as sampling.
+    # The warm-up schedule is NumPyro's, fixed by --warmup when the kernel is initialised.
+    from numpyro.infer import NUTS
 
     kern = NUTS(potential_fn=lambda x: -f(x), target_accept_prob=a.target_accept, max_tree_depth=a.max_tree_depth)
-    mc = MCMC(kern, num_warmup=a.warmup, num_samples=a.block, num_chains=a.chains, chain_method="vectorized",
-              progress_bar=False)
-    fields = ("diverging", "num_steps", "adapt_state.step_size")
-    if os.path.exists(sj):
-        mc.post_warmup_state = jax.tree_util.tree_map(jnp.asarray, pickle.load(open(sj, "rb")))
+    keys = jax.random.split(jax.random.PRNGKey(seed), a.chains)
+    prog.setdefault("warmup_done", a.warmup if prog["blocks"] > 0 else 0)      # checkpoints written before warm-up
+    if os.path.exists(sj):                                                     # was resumable
+        saved = jax.tree_util.tree_map(jnp.asarray, pickle.load(open(sj, "rb")))
+        kern.init(keys, a.warmup, init_params=saved.z, model_args=(), model_kwargs={})
+        state = saved
+    else:
+        init = model.initial_points(D, a.chains, np.random.default_rng(seed))
+        state = kern.init(keys, a.warmup, init_params=jnp.asarray(init), model_args=(), model_kwargs={})
+
+    def steps(s, n):
+        def body(s, _):
+            s = kern.sample(s, (), {})
+            return s, (s.z[:, :9], s.diverging, s.num_steps, s.adapt_state.step_size)
+        return jax.lax.scan(body, s, None, length=n)
+    run_block = jax.jit(steps, static_argnums=1)
+
     while not prog["done"] and time.time() - t0 < a.budget:
-        if mc.post_warmup_state is None:
-            init = model.initial_points(D, a.chains, np.random.default_rng(seed))
-            mc.run(jax.random.PRNGKey(seed), init_params=jnp.asarray(init), extra_fields=fields)
+        warm = prog["warmup_done"] < a.warmup
+        n = min(a.block, a.warmup - prog["warmup_done"]) if warm else a.block
+        state, (th, dv, ns, ss) = run_block(state, n)
+        dv, ns, ss = np.asarray(dv).T, np.asarray(ns).T, np.asarray(ss)[-1]
+        if warm:
+            prog["warmup_done"] += n
+            if prog["warmup_done"] >= a.warmup:
+                prog["warmup_seconds"] = prog["seconds"] + time.time() - save_progress.t
         else:
-            mc.run(mc.post_warmup_state.rng_key, init_params=mc.post_warmup_state.z, extra_fields=fields)
-        x = np.asarray(mc.get_samples(group_by_chain=True))
-        if prog["warmup_seconds"] is None:
-            prog["warmup_seconds"] = time.time() - t0           # warm-up + first block, incl. compilation
-        ex = mc.get_extra_fields(group_by_chain=True)
-        st = dict(diverging=np.asarray(ex["diverging"]), num_steps=np.asarray(ex["num_steps"]),
-                  step_size=np.asarray(ex["adapt_state.step_size"])[:, -1])
-        mc.post_warmup_state = mc.last_state
-        save_block(x[..., :9], st)
-        save_progress(jax.device_get(mc.last_state))
-        log(f"block {prog['blocks']}: {prog['draws_done']} draws, divergences {int(st['diverging'].sum())}, "
-            f"mean leapfrogs {st['num_steps'].mean():.0f}, step sizes {np.round(st['step_size'], 4)}")
+            save_block(np.asarray(th).transpose(1, 0, 2), dict(diverging=dv, num_steps=ns, step_size=ss))
+        save_progress(jax.device_get(state))
+        log(f"{'warm-up' if warm else 'sampling'}: {prog['warmup_done']} warm-up, {prog['draws_done']} draws; "
+            f"divergences {int(dv.sum())}, mean leapfrogs {ns.mean():.0f}, step sizes {np.round(ss, 4)}")
 else:
     import walnutpie
 
