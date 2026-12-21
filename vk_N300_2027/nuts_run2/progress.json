@@ -1,0 +1,17 @@
+{
+ "data": "vk_N300_2027.json",
+ "sampler": "nuts",
+ "run": 2,
+ "chains": 8,
+ "warmup": 2000,
+ "draws": 5000,
+ "block": 100,
+ "target_accept": 0.99,
+ "max_tree_depth": 12,
+ "draws_done": 5000,
+ "blocks": 50,
+ "seconds": 1912.11669588089,
+ "calls": 1,
+ "warmup_seconds": 551.8363838195801,
+ "done": true
+}
