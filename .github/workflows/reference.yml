@@ -55,7 +55,7 @@ jobs:
           git commit -qm "${{ inputs.dataset }} ${{ inputs.sampler }} run ${{ inputs.run }}: checkpoint" || exit 0
           for i in 1 2 3 4 5; do git pull -q --rebase origin results && git push -q origin HEAD:results && break; sleep $((RANDOM % 20 + 5)); done
       - name: continue if not done
-        if: always()
+        if: success()
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           P=results/${{ inputs.dataset }}/${{ inputs.sampler }}_run${{ inputs.run }}/progress.json
