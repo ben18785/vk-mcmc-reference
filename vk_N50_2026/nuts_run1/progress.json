@@ -1,0 +1,17 @@
+{
+ "data": "vk_N50_2026.json",
+ "sampler": "nuts",
+ "run": 1,
+ "chains": 8,
+ "warmup": 2000,
+ "draws": 5000,
+ "block": 100,
+ "target_accept": 0.99,
+ "max_tree_depth": 12,
+ "draws_done": 5000,
+ "blocks": 50,
+ "seconds": 3521.6518261432648,
+ "calls": 1,
+ "warmup_seconds": 1177.3785569667816,
+ "done": true
+}
