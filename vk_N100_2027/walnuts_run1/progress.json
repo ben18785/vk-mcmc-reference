@@ -1,0 +1,17 @@
+{
+ "data": "vk_N100_2027.json",
+ "sampler": "walnuts",
+ "run": 1,
+ "chains": 8,
+ "warmup": 1000,
+ "draws": 5000,
+ "block": 1000,
+ "target_accept": 0.99,
+ "max_tree_depth": 12,
+ "draws_done": 1000,
+ "blocks": 1,
+ "seconds": 99.51147389411926,
+ "calls": 1,
+ "warmup_seconds": 99.54120635986328,
+ "done": false
+}
