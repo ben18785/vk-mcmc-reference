@@ -122,6 +122,10 @@ else:
         return float(v), np.asarray(g)
 
     st0 = pickle.load(open(sj, "rb")) if os.path.exists(sj) else None
+    # walnutpie 0.0.3 cannot be resumed reliably: with a re-warm-up it fails ("macro_time must be in (0, inf)"); without
+    # one the reported step sizes jump between blocks (0.26, 0.005, 0.31, ...) and the sds differ from an uninterrupted
+    # run by up to 17%. So a WALNUTS run is one call: --block must equal --draws.
+    assert a.block == a.draws, "WALNUTS runs cannot be resumed reliably: use --block equal to --draws"
     while not prog["done"] and time.time() - t0 < a.budget:
         first = st0 is None
         kw = dict(inits=model.initial_points(D, a.chains, np.random.default_rng(seed)), min_warmup_iter=a.warmup,
