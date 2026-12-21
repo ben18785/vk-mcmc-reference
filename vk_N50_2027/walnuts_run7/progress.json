@@ -8,11 +8,11 @@
  "block": 1000,
  "target_accept": 0.99,
  "max_tree_depth": 12,
- "draws_done": 1000,
+ "draws_done": 2000,
  "warmup_done": 0,
- "blocks": 1,
- "seconds": 41.61057376861572,
- "calls": 1,
+ "blocks": 2,
+ "seconds": 80.79380059242249,
+ "calls": 2,
  "warmup_seconds": 41.63369607925415,
  "done": false
 }
